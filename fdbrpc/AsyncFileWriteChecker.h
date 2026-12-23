@@ -134,6 +134,7 @@ public:
 				uint64_t step = it->second;
 				auto next = it;
 				next++;
+				pageContents.erase(it->first);
 				keyToStep.erase(it);
 				stepToKey.erase(step);
 				it = next;
@@ -150,6 +151,9 @@ public:
 		}
 
 		int size() { return keyToStep.size(); }
+
+		// Number of retained WriteInfo records. Must equal size(); a larger value means records are leaking.
+		int pageContentsSize() const { return pageContents.size(); }
 
 		bool exist(uint32_t page) { return keyToStep.find(page) != keyToStep.end(); }
 

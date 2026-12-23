@@ -227,3 +227,43 @@ TEST_CASE("/fdbrpc/AsyncFileWriteChecker/LRU") {
 	}
 	return Void();
 }
+
+// LRU::truncate must release the per-page WriteInfo records along with the index entries, since callers refund
+// checksumHistoryBudget based on size() and assume the memory is gone.
+TEST_CASE("/fdbrpc/AsyncFileWriteChecker/LRUTruncateReleasesPageContents") {
+	const uint32_t numPages = 1000;
+	AsyncFileWriteChecker::LRU lru("TestLRUTruncate");
+
+	auto fill = [&](uint32_t firstPage, uint32_t count) {
+		for (uint32_t p = firstPage; p < firstPage + count; ++p) {
+			AsyncFileWriteChecker::WriteInfo wi;
+			wi.checksum = deterministicRandom()->randomInt(1, INT_MAX);
+			wi.timestamp = AsyncFileWriteChecker::transformTime(now());
+			lru.update(p, wi);
+		}
+	};
+
+	// Partial truncate keeps pages [1, keep) and drops the rest.
+	fill(1, numPages);
+	ASSERT_EQ(lru.size(), (int)numPages);
+	ASSERT_EQ(lru.pageContentsSize(), (int)numPages);
+	const uint32_t keep = numPages / 2;
+	lru.truncate(keep);
+	ASSERT_EQ(lru.size(), (int)keep - 1);
+	ASSERT_EQ(lru.pageContentsSize(), lru.size());
+
+	// Truncate to empty.
+	lru.truncate(1);
+	ASSERT_EQ(lru.size(), 0);
+	ASSERT_EQ(lru.pageContentsSize(), 0);
+
+	// Repeated append-then-truncate over fresh page numbers, as when a file grows between truncations, must not
+	// accumulate records.
+	for (int round = 0; round < 10; ++round) {
+		fill(round * numPages + 1, numPages);
+		lru.truncate(round * numPages + 1);
+		ASSERT_EQ(lru.size(), 0);
+		ASSERT_EQ(lru.pageContentsSize(), 0);
+	}
+	return Void();
+}
